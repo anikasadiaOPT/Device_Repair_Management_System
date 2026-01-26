@@ -1,0 +1,157 @@
+-- =============================================================================
+-- ProductManager.sql
+-- Complete database setup for your Device Repair Management System
+-- Matches your ProductManager.cs code exactly
+-- Run this in SSMS connected to .\SQLEXPRESS
+-- =============================================================================
+
+-- 1. Create database if it does not exist
+IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'DeviceRepairDB')
+BEGIN
+    CREATE DATABASE DeviceRepairDB;
+    PRINT 'Database DeviceRepairDB created successfully.';
+END
+ELSE
+BEGIN
+    PRINT 'Database DeviceRepairDB already exists.';
+END
+GO
+
+-- 2. Switch to the database
+USE DeviceRepairDB;
+GO
+
+-- 3. Create SpareParts table (exact columns your DataGridView expects)
+IF OBJECT_ID('dbo.SpareParts', 'U') IS NULL
+BEGIN
+    CREATE TABLE SpareParts
+    (
+        PartCode       VARCHAR(20)   NOT NULL PRIMARY KEY,   -- e.g. DISP, SPKR
+        PartName       NVARCHAR(100) NOT NULL,              -- e.g. Screen / Display
+        CurrentStock   INT           NOT NULL DEFAULT 0,
+        MinStockAlert  INT           NOT NULL DEFAULT 3,     -- low stock threshold
+        LastUpdated    DATETIME      NOT NULL DEFAULT GETDATE()
+    );
+    PRINT 'Table SpareParts created.';
+END
+ELSE
+BEGIN
+    PRINT 'Table SpareParts already exists.';
+END
+GO
+
+-- 4. Insert or update your 8 fixed spare parts
+MERGE INTO SpareParts AS target
+USING (VALUES
+    ('DISP',     N'Screen / Display',      8,  3),
+    ('SPKR',     N'Speaker',              12,  4),
+    ('LPT-DISP', N'Laptop Display',        5,  2),
+    ('MIC',      N'Microphone',           15,  5),
+    ('MB',       N'Motherboard',           3,  1),
+    ('BATT',     N'Battery',              10,  4),
+    ('STOR',     N'Storage (SSD/HDD)',     7,  3),
+    ('CAM',      N'Camera Module',         6,  2)
+) AS source (PartCode, PartName, CurrentStock, MinStockAlert)
+ON target.PartCode = source.PartCode
+WHEN MATCHED THEN
+    UPDATE SET 
+        PartName      = source.PartName,
+        MinStockAlert = source.MinStockAlert
+WHEN NOT MATCHED THEN
+    INSERT (PartCode, PartName, CurrentStock, MinStockAlert)
+    VALUES (source.PartCode, source.PartName, source.CurrentStock, source.MinStockAlert);
+GO
+
+-- 5. Stored Procedure: sp_SearchParts (used in LoadParts)
+CREATE OR ALTER PROCEDURE sp_SearchParts
+    @SearchText NVARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT 
+        PartCode,
+        PartName,
+        CurrentStock,
+        MinStockAlert,
+        LastUpdated
+    FROM SpareParts
+    WHERE 
+        @SearchText IS NULL 
+        OR @SearchText = ''
+        OR PartCode LIKE '%' + @SearchText + '%'
+        OR PartName LIKE '%' + @SearchText + '%'
+    ORDER BY PartName;
+END
+GO
+
+-- 6. Stored Procedure: sp_UpdateStock (used in btnUpdate_Click)
+CREATE OR ALTER PROCEDURE sp_UpdateStock
+    @PartCode     VARCHAR(20),
+    @NewQuantity  INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @NewQuantity < 0
+        SET @NewQuantity = 0;
+
+    UPDATE SpareParts
+    SET 
+        CurrentStock = @NewQuantity,
+        LastUpdated  = GETDATE()
+    WHERE PartCode = @PartCode;
+END
+GO
+
+-- 7. Stored Procedure: sp_DeletePart (used in btnDelete_Click)
+CREATE OR ALTER PROCEDURE sp_DeletePart
+    @PartCode VARCHAR(20)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DELETE FROM SpareParts 
+    WHERE PartCode = @PartCode;
+END
+GO
+
+-- 8. Final verification queries (run these to confirm success)
+PRINT 'Verification:';
+GO
+
+-- Show the 8 parts
+SELECT * FROM SpareParts ORDER BY PartCode;
+GO
+
+-- Show the 3 stored procedures
+SELECT 
+    name AS ProcedureName,
+    create_date,
+    modify_date
+FROM sys.procedures 
+WHERE name IN ('sp_SearchParts', 'sp_UpdateStock', 'sp_DeletePart');
+GO
+
+-- Show low stock view (optional - for future use)
+IF OBJECT_ID('vw_LowStockParts') IS NOT NULL
+    DROP VIEW vw_LowStockParts;
+GO
+
+CREATE VIEW vw_LowStockParts
+AS
+SELECT 
+    PartCode,
+    PartName,
+    CurrentStock,
+    MinStockAlert,
+    (MinStockAlert - CurrentStock) AS NeedToOrder
+FROM SpareParts
+WHERE CurrentStock <= MinStockAlert;
+GO
+
+SELECT * FROM vw_LowStockParts;
+GO
+
+PRINT 'Script completed. If you see 8 parts and 3 procedures above, everything is ready!';
+GO
